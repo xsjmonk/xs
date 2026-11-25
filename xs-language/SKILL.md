@@ -83,21 +83,29 @@ is enough.
 
 ## Keywords and expressions
 
-- `url`, `now`, and `config` are reserved keywords. Never use `url` as an
-  identifier (variable, parameter, property, or alias); use `uri`, `pageUrl`,
-  `picUrl`, or `targetUrl`. The built-in crawler expression `url` and quoted
-  string/regex text are fine. Declaring `string url = ...` typically fails with
-  **`invalid VarDesc`**.
+- `url`, `now`, and `config` are reserved keywords. Never use them as an
+  identifier (variable, parameter, property, or alias). Use `uri`, `pageUrl`,
+  `picUrl`, or `targetUrl` instead of `url`; use `shrinkConfig`, `appConfig`,
+  `settings`, or `cfgData` instead of `config`. The built-in crawler expression
+  `url` and quoted string/regex text are fine. Declaring `string url = ...` or
+  `var config = ...` typically fails with **`invalid VarDesc`**.
 
 ```xs
 // WRONG — keyword as identifier (invalid VarDesc)
 string url = GetFirstGalleryImage(param);
 func IsValidImageUrl(url) { ... }
+var config = new { dbPath: "..." };
 
 // CORRECT
 string picUrl = GetFirstGalleryImage(param);
 func IsValidImageUrl(imageUrl) { ... }
+var appConfig = new { dbPath: "..." };
 ```
+
+**Rule for agents:** never name a variable, parameter, property, or alias
+`config`, `url`, or `now`. Before writing a new script, search for these words
+used as identifiers and rename any hit.
+
 - String concatenation is `&`, not `+`.
 - `Replace` is regex replacement; use `ReplStr` for plain text replacement.
 - Use `IsEmpty()`/`IsNullOrWhiteSpace()` rather than string comparisons when
@@ -545,8 +553,9 @@ compiler or claim that static inspection proves runtime correctness.
 
 ## Common pitfalls
 
-- **`url` keyword:** never `string url = ...` or `func F(url)` — use `imageUrl`,
-  `pageUrl`, `picUrl`, `uri`, etc. Compile error **`invalid VarDesc`** is common.
+- **`url` / `config` / `now` keywords:** never `string url = ...`, `func F(url)`, or
+  `var config = ...` — use `imageUrl`, `pageUrl`, `picUrl`, `uri`, `appConfig`,
+  `shrinkConfig`, etc. Compile error **`invalid VarDesc`** is common.
 - **Untyped `func` parameters:** no CLR `.Add` on arguments; build a local
   `ArrayList`, return it, merge with reassignment — do not mutate a list
   passed into a `void` helper (reference semantics are not reliable).
@@ -555,6 +564,11 @@ compiler or claim that static inspection proves runtime correctness.
   A `try/catch` around this can hide the bug and make translation/API checks look disabled.
 - **`clr.Console.Prompt`:** pass **`options.Keys.ToArrayList()`**; return is the **key**;
   use **`options[selection]`** for the domain value (`Scripts/MediaConvert.xs`).
+- **Top-level `var` is not visible in `func`/`void`.** A helper that reads a
+  top-level `var settings` fails with `settings is neither declared nor a
+  parameter`. Use a file-scope `@settings = new { ... };` global (Parser mode)
+  and read it as `@settings.field` in both main flow and helpers, or pass the
+  value as a parameter.
 - `&` is concatenation; `+` is numeric addition.
 - `Replace` is regex; `ReplStr` is plain text.
 - `elseif` is required.
