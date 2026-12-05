@@ -62,6 +62,10 @@ below. Search the local scripts for a working example before inventing syntax.
   `continue`, and `break` are not allowed in `catch`. Declarations are not
   allowed in `catch` or `do`. Prefer a success flag and decide after the
   `try/catch` when the control flow after an error matters.
+- `finally` is NOT supported in XS (parse error; not in `Interpreter.ATG`). For
+  cleanup, use `bool ok = false; try { ...; ok = true; } catch { ok = false; }`
+  and run the cleanup after it on both paths. `finally` inside a `<<< >>>`
+  PowerShell here-string is PowerShell syntax and is fine (XS sees only text).
 - Statements are separated by semicolons; newlines do not provide separation.
 - Opening braces stay on the same line as the declaration or control statement.
 - Variables are region-scoped (top-level, `func`, `void`, `Site`), not
@@ -577,6 +581,7 @@ compiler or claim that static inspection proves runtime correctness.
   avoid unnecessary **`goto exit`** in helpers.
 - `catch {}` is invalid.
 - `catch` cannot contain `goto`, `continue`, or `break`; `return` / `=>` are allowed in func/void.
+- `finally` is not supported in XS `try`; use the success flag and run cleanup after the try/catch.
 - `var x = null` is invalid; initialize `var` with `new clr...`, a cast, or
   another concrete value, and do not reassign a different type later.
 - `[ident]` is dictionary access, not a one-element list.
@@ -623,6 +628,7 @@ When sources disagree, use this order:
 | Topic | readme.md / other source | Resolution |
 | --- | --- | --- |
 | `return` in `catch` | readme.md §8 allows it; §15/§16.5 say never | Allowed in func/void; no `goto` in catch |
+| `finally` | not mentioned in the skill | Not supported in XS (parse error); use the success flag and cleanup after try/catch |
 | `else if` | readme.md says unsupported; `Interpreter.ATG` `IfTail` defines `elseif` only | Use `elseif`; legacy `else if` in crawler scripts must not be copied |
 | Anonymous objects | readme.md says immutable | Editable, but each property keeps its type and nested sub-shapes must match exactly (confirmed by the user) |
 | `var x = null` | readme.md forbids | Forbidden; the scripts' many occurrences are legacy |
