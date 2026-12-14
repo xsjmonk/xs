@@ -20,10 +20,6 @@ This file is the single canonical XS skill for this repository. Add every new
 XS rule or piece of guidance here so it remains available to all agents.
 Do not copy this skill into agent-specific folders or other project folders.
 
-**Monorepo mirror:** keep **Long text `<<< >>>`** and **RunPowershellFromMemory contract**
-in sync with `../xs-language/SKILL.md` (xs-agent repo root). Extended API tables
-live in the root skill; both files must carry the same required contract text.
-
 ## Local authoritative sources
 
 | Source | Use |
@@ -62,10 +58,7 @@ below. Search the local scripts for a working example before inventing syntax.
   `continue`, and `break` are not allowed in `catch`. Declarations are not
   allowed in `catch` or `do`. Prefer a success flag and decide after the
   `try/catch` when the control flow after an error matters.
-- `finally` is NOT supported in XS (parse error; not in `Interpreter.ATG`). For
-  cleanup, use `bool ok = false; try { ...; ok = true; } catch { ok = false; }`
-  and run the cleanup after it on both paths. `finally` inside a `<<< >>>`
-  PowerShell here-string is PowerShell syntax and is fine (XS sees only text).
+- `try { } finally { }` and `try { } catch { } finally { }` are supported; see **try / catch / finally**.
 - Statements are separated by semicolons; newlines do not provide separation.
 - Opening braces stay on the same line as the declaration or control statement.
 - Variables are region-scoped (top-level, `func`, `void`, `Site`), not
@@ -85,9 +78,37 @@ below. Search the local scripts for a working example before inventing syntax.
 **Do not** copy Parser-main `goto exit` into **`func`/`void`** when **`return`/`=>`**
 is enough.
 
+### try / catch / finally
+
+- Forms: `try { } finally { }` and `try { } catch { <one-or-more statements> } finally { }`.
+  `catch` must come before `finally`; a `try` needs a `catch`, a `finally`, or both.
+  `finally { }` may be empty.
+- `finally` runs once each time the `try` statement is left: after normal completion,
+  after a caught exception, when an uncaught exception passes outward, on `return` / `=>`
+  (the returned expression is evaluated first), and on `goto` out of the statement.
+- Not allowed inside `finally` (compile-time error): `return`, `=>`, `goto`, labels,
+  a nested `try` / `catch` / `finally`, and a `break` / `continue` that would leave the
+  `finally` body. A loop inside the `finally` body can use `break` and `continue`.
+- A `goto` written directly inside a `try` block is a syntax error; put it inside an `if` block.
+- Declarations are allowed inside `finally`; a variable declared there is visible after the statement.
+
+```xs
+StringBuilder sb;
+try {
+	_ sb.Append("T");
+	_ clr.System.Int32.Parse("x");
+} catch {
+	_ sb.Append("C");
+} finally {
+	_ sb.Append("F");
+}
+// sb.ToString() is "TCF"
+=> sb.ToString();
+```
+
 ## Keywords and expressions
 
-- `url`, `now`, and `config` are reserved keywords. Never use them as an
+- `url`, `now`, `config`, and `finally` are reserved keywords. Never use them as an
   identifier (variable, parameter, property, or alias). Use `uri`, `pageUrl`,
   `picUrl`, or `targetUrl` instead of `url`; use `shrinkConfig`, `appConfig`,
   `settings`, or `cfgData` instead of `config`. The built-in crawler expression
@@ -328,9 +349,6 @@ string choice = options[selection];
 **Default / last-used:** `clr.Console.Prompt(title, options.Keys.ToArrayList(), defaultKey)`
 — `defaultKey` must match one choice string (usually a dictionary **key**). Or
 reorder keys manually (`BuildPromptChoices` in `MediaConvert.xs`).
-
-Full Prompt API and extended tables: **`../xs-language/SKILL.md`** (xs-agent repo root).
-Required **Long text** and **RunPowershellFromMemory** sections are duplicated in both skills.
 
 Use the canonical patterns already present in `Scripts/*.xs` for:
 
@@ -581,7 +599,7 @@ compiler or claim that static inspection proves runtime correctness.
   avoid unnecessary **`goto exit`** in helpers.
 - `catch {}` is invalid.
 - `catch` cannot contain `goto`, `continue`, or `break`; `return` / `=>` are allowed in func/void.
-- `finally` is not supported in XS `try`; use the success flag and run cleanup after the try/catch.
+- `finally` cannot contain `return`, `=>`, `goto`, labels, or a nested `try`; `catch` must come before `finally`.
 - `var x = null` is invalid; initialize `var` with `new clr...`, a cast, or
   another concrete value, and do not reassign a different type later.
 - `[ident]` is dictionary access, not a one-element list.
@@ -609,7 +627,7 @@ compiler or claim that static inspection proves runtime correctness.
 - Site mode: `@` globals — Site columns/`config` only; invisible in `func`/`void`; pass parameters.
 - Site mode: no file-level `var`/`@` before `Site { }`; put `@cfg` and caches in `config init` / `config Addr`.
 - Site mode: many configs — one `@cfg = new { ... }` object; pass fields to helpers.
-- `url`, `now`, and `config` are reserved (never use `url` as an identifier;
+- `url`, `now`, `config`, and `finally` are reserved (never use `url` as an identifier;
   **`invalid VarDesc`** if you do).
 - C# syntax, CLR assumptions, and unverified extension APIs are not evidence.
 
@@ -628,7 +646,7 @@ When sources disagree, use this order:
 | Topic | readme.md / other source | Resolution |
 | --- | --- | --- |
 | `return` in `catch` | readme.md §8 allows it; §15/§16.5 say never | Allowed in func/void; no `goto` in catch |
-| `finally` | not mentioned in the skill | Not supported in XS (parse error); use the success flag and cleanup after try/catch |
+| `finally` | readme.md §7 and §13 | Supported (`try { } finally { }`, `try { } catch { } finally { }`); see the **try / catch / finally** section |
 | `else if` | readme.md says unsupported; `Interpreter.ATG` `IfTail` defines `elseif` only | Use `elseif`; legacy `else if` in crawler scripts must not be copied |
 | Anonymous objects | readme.md says immutable | Editable, but each property keeps its type and nested sub-shapes must match exactly (confirmed by the user) |
 | `var x = null` | readme.md forbids | Forbidden; the scripts' many occurrences are legacy |
