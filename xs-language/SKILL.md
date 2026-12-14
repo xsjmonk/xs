@@ -91,6 +91,9 @@ is enough.
   `finally` body. A loop inside the `finally` body can use `break` and `continue`.
 - A `goto` written directly inside a `try` block is a syntax error; put it inside an `if` block.
 - Declarations are allowed inside `finally`; a variable declared there is visible after the statement.
+- In `func`/`void`, a `return` / `=>` inside `try` does not satisfy the every-path rule. Add a final
+  `=> expr;` after the `try` statement, or the compiler reports `func may exit without returning a value`.
+  Verified with `clr`: a `=>` inside `try` returns its value, and `finally` runs before the function returns.
 
 ```xs
 StringBuilder sb;
