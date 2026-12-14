@@ -96,7 +96,7 @@ A region is one of:
 - `void`
 - `Site` / `SiteConfig`
 
-Blocks like `if`, `for`, `while`, `try` do **not** create a new scope.
+Blocks like `if`, `for`, `while`, `try`, `finally` do **not** create a new scope.
 
 Example:
 
@@ -627,6 +627,7 @@ Supported:
 - `while`
 - `do { ... } while (...)`
 - `try / catch`
+- `finally` (`try { } finally { }` and `try { } catch { } finally { }`)
 - labels + `goto`
 - `break`
 - `continue`
@@ -689,6 +690,31 @@ Rules:
 - avoid `goto` inside `catch`
 - declarations are not allowed inside `catch`
 
+### `finally`
+
+```xs
+StringBuilder sb;
+try {
+	_ sb.Append("T");
+	_ clr.System.Int32.Parse("x");
+} catch {
+	_ sb.Append("C");
+} finally {
+	_ sb.Append("F");
+}
+// sb.ToString() is "TCF"
+=> sb.ToString();
+```
+
+Rules:
+
+- forms: `try { } finally { }` and `try { } catch { } finally { }`
+- `catch` must come before `finally`; `finally { }` may be empty
+- `finally` runs once each time the `try` statement is left: after normal completion, after a caught exception, when an uncaught exception passes outward, on `return` / `=>` (the returned expression is evaluated first), and on `goto` out of the statement
+- `break` / `continue` in the `try` block (directly or inside an `if`) that leave a loop also run `finally` first
+- not allowed inside `finally` (compile-time error): `return`, `=>`, `goto`, labels, nested `try` / `catch` / `finally`, and `break` / `continue` that would leave the `finally` block (a loop inside `finally` can use `break` and `continue`)
+- a `goto` written directly inside a `try` block is a syntax error; put it inside an `if` block
+
 ### Labels and goto
 
 Common top-level pattern:
@@ -715,6 +741,7 @@ Declarations are allowed inside:
 - `for`
 - `while`
 - `try`
+- `finally`
 
 Declarations are **not** allowed inside:
 
@@ -1169,6 +1196,7 @@ Also remember:
 
 - `catch {}` empty is invalid
 - `else if` is invalid, use `elseif`
+- `finally` cannot contain `return`, `=>`, `goto`, labels, or a nested `try`
 
 ---
 
@@ -1252,6 +1280,7 @@ Use this checklist every time.
 
 - Am I using `elseif`, not `else if`?
 - Did I avoid declarations in `catch` and `do`?
+- If I used `finally`, did I keep `return`, `=>`, `goto`, labels, and nested `try` out of it?
 - Should top-level use `goto done` plus one final `=>`?
 
 ### CLR interop

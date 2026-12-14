@@ -58,6 +58,7 @@ if(true) {
   * `for`
   * `while`
   * `try`
+  * `finally`
 
 * **NOT allowed** inside:
 
@@ -186,6 +187,7 @@ s.ToLower();  // CLR method → invalid
 
 ### Reserved keywords
 
+* `finally` is a **keyword** (used by `try { } finally { }`); never use it as an identifier
 * `url` is a **keyword** (the current script folder / crawler URL context)
 * Do **not** use `url` as an identifier in any position: variable name,
   parameter name, global name, field/property name, anonymous-object property,
@@ -478,10 +480,63 @@ func BuildProxyTpl() {
 * `if / elseif / else`
 * `for`, `while`, `do while`
 * `try { } catch { <one-or-more statements> }`  (empty catch body `catch {}` is not supported)
+* `try { } finally { }` and `try { } catch { <one-or-more statements> } finally { }` (see **try / catch / finally** below)
 * labels + `goto`
 * `break`, `continue`
 
 ---
+
+### try / catch / finally
+
+Forms:
+
+* `try { } catch { <one-or-more statements> }`
+* `try { } finally { }`
+* `try { } catch { <one-or-more statements> } finally { }`
+
+Rules:
+
+* `catch` must come before `finally`
+* a `try` needs a `catch`, a `finally`, or both
+* `finally { }` may be empty
+* declarations are allowed inside `finally`; a variable declared there is visible after the statement
+
+Example:
+
+```xs
+StringBuilder sb;
+try {
+	_ sb.Append("T");
+	_ clr.System.Int32.Parse("x");
+} catch {
+	_ sb.Append("C");
+} finally {
+	_ sb.Append("F");
+}
+// sb.ToString() is "TCF"
+=> sb.ToString();
+```
+
+`finally` runs once each time the statement is left:
+
+* normal completion: after the `try` block, or after the `catch` block if it ran
+* an exception is caught: `catch` runs, then `finally`
+* an exception is not caught by this statement: `finally` runs, then the exception continues outward
+* `return` / `=>` inside `try` or `catch` in a `func` or `void`: the returned expression is evaluated first, then `finally` runs, then the function returns
+* `goto` to a label outside the statement: `finally` runs before the jump
+* `break` / `continue` in the `try` block (directly or inside an `if`) that leave a loop: `finally` runs before the jump
+
+Not allowed inside `finally` (compile-time error):
+
+* `return` and `=>`
+* `goto`
+* labels (`name:`)
+* `try`, `catch`, or `finally` (nested)
+* `break` or `continue` that would leave the `finally` block (a loop inside the `finally` body can use `break` and `continue`)
+
+Known limitation:
+
+* a `goto` written directly as a statement of a `try` block is a syntax error; put it inside an `if` block within the `try` block
 
 ### Hard restrictions
 
@@ -620,6 +675,8 @@ Rule of thumb: `return` is allowed in both `try` and `catch`; keep `catch` block
 * Early `return` **is allowed**
 * Early `return` **is allowed inside `catch`** (engine update)
 * `catch` still cannot contain `goto`
+* `return` / `=>` inside `try` or `catch` runs that statement's `finally` first
+* `return` / `=>` is **not allowed inside `finally`**
 
 **Rule of thumb:** `return` / `=>` are allowed in both `try` and `catch` now; use them when they simplify control flow. Keep `catch` blocks non-empty and avoid `goto` inside `try`/`catch`.
 
@@ -630,6 +687,8 @@ Rule of thumb: `return` is allowed in both `try` and `catch`; keep `catch` block
 The main program is **restricted**:
 
 * Avoid early return
+* `=>` is not allowed inside a `try` or `finally` block in the main program
+* `goto` out of a `try` or `catch` block runs that statement's `finally` first
 * Prefer:
 
   * straight‑line logic + final `=> result;`
