@@ -58,6 +58,7 @@ if(true) {
   * `for`
   * `while`
   * `try`
+  * `finally`
 
 * **NOT allowed** inside:
 
@@ -146,6 +147,70 @@ clr.Str.IsNullOrWhiteSpace(s);
 
 ---
 
+### Template files (`import <file>.xst`)
+
+A script can include functions and globals from a template file. Put a directive in the script header:
+
+```xs
+import Ex.Console as Console;
+import templates\common.xst
+
+=> greet("world");
+```
+
+Syntax:
+
+```
+import <path>.xst [;]
+```
+
+* Write the path **without braces**. `import {common.xst}` is an error.
+* The path must end in `.xst`. The extension is not case-sensitive.
+* Accepted path forms: a bare file name (`tools.xst`), a subfolder (`templates\common.xst`), a parent folder (`../templates/common.xst`), or a full path (`d:\lib\tools.xst`). Forward and back slashes both work.
+* A relative path is resolved against the folder that contains the script, not the current working directory.
+* A directive may share a line with a statement: `import tools.xst => greet("a");`.
+* Text that looks like a directive inside a comment or a string is ignored.
+* A directive belongs to the script header: after the CLR imports and before the first statement of the main part. A directive after the main part has started is an error.
+* A template imported more than once is included once.
+
+A template file may contain:
+
+* `func` and `void` definitions
+* CLR imports (`import X as Y;`)
+* `@name = ...;` globals. Each global statement must end with `;`.
+
+A template file may not contain:
+
+* another `import <file>.xst` (nested imports are not supported)
+* top-level statements, including `=>` and `return`
+
+How the parts combine:
+
+* CLR imports from a template are added after the script's header imports. An identical import line in both places is accepted. The same alias bound to two different types is an error.
+* Functions in the script and its templates share one name space. Two functions with the same name and number of parameters are a compile error that names both places.
+* The same `@name` global declared in two different templates is an error.
+* Template globals are set before the script's own main statements. The script can read a template global, but a template global cannot read a global that the script defines.
+
+Site-mode crawler files (`Site { }`) do not accept template imports.
+
+Example:
+
+```xs
+// templates\common.xst
+@greeting = "hi";
+func greet(name) { => @greeting & " " & name; }
+```
+
+```xs
+// main.xs
+import templates\common.xst
+=> greet("world");
+```
+
+The result is `hi world`.
+
+---
+
 ### CLR calls (strict rule)
 
 * **Every CLR call must be prefixed with `clr.`**
@@ -186,6 +251,7 @@ s.ToLower();  // CLR method → invalid
 
 ### Reserved keywords
 
+* `finally` is a **keyword** (used by `try { } finally { }`); never use it as an identifier
 * `url` is a **keyword** (the current script folder / crawler URL context)
 * Do **not** use `url` as an identifier in any position: variable name,
   parameter name, global name, field/property name, anonymous-object property,
@@ -478,10 +544,63 @@ func BuildProxyTpl() {
 * `if / elseif / else`
 * `for`, `while`, `do while`
 * `try { } catch { <one-or-more statements> }`  (empty catch body `catch {}` is not supported)
+* `try { } finally { }` and `try { } catch { <one-or-more statements> } finally { }` (see **try / catch / finally** below)
 * labels + `goto`
 * `break`, `continue`
 
 ---
+
+### try / catch / finally
+
+Forms:
+
+* `try { } catch { <one-or-more statements> }`
+* `try { } finally { }`
+* `try { } catch { <one-or-more statements> } finally { }`
+
+Rules:
+
+* `catch` must come before `finally`
+* a `try` needs a `catch`, a `finally`, or both
+* `finally { }` may be empty
+* declarations are allowed inside `finally`; a variable declared there is visible after the statement
+
+Example:
+
+```xs
+StringBuilder sb;
+try {
+	_ sb.Append("T");
+	_ clr.System.Int32.Parse("x");
+} catch {
+	_ sb.Append("C");
+} finally {
+	_ sb.Append("F");
+}
+// sb.ToString() is "TCF"
+=> sb.ToString();
+```
+
+`finally` runs once each time the statement is left:
+
+* normal completion: after the `try` block, or after the `catch` block if it ran
+* an exception is caught: `catch` runs, then `finally`
+* an exception is not caught by this statement: `finally` runs, then the exception continues outward
+* `return` / `=>` inside `try` or `catch` in a `func` or `void`: the returned expression is evaluated first, then `finally` runs, then the function returns
+* `goto` to a label outside the statement: `finally` runs before the jump
+* `break` / `continue` in the `try` block (directly or inside an `if`) that leave a loop: `finally` runs before the jump
+
+Not allowed inside `finally` (compile-time error):
+
+* `return` and `=>`
+* `goto`
+* labels (`name:`)
+* `try`, `catch`, or `finally` (nested)
+* `break` or `continue` that would leave the `finally` block (a loop inside the `finally` body can use `break` and `continue`)
+
+Known limitation:
+
+* a `goto` written directly as a statement of a `try` block is a syntax error; put it inside an `if` block within the `try` block
 
 ### Hard restrictions
 
@@ -620,6 +739,8 @@ Rule of thumb: `return` is allowed in both `try` and `catch`; keep `catch` block
 * Early `return` **is allowed**
 * Early `return` **is allowed inside `catch`** (engine update)
 * `catch` still cannot contain `goto`
+* `return` / `=>` inside `try` or `catch` runs that statement's `finally` first
+* `return` / `=>` is **not allowed inside `finally`**
 
 **Rule of thumb:** `return` / `=>` are allowed in both `try` and `catch` now; use them when they simplify control flow. Keep `catch` blocks non-empty and avoid `goto` inside `try`/`catch`.
 
@@ -630,6 +751,8 @@ Rule of thumb: `return` is allowed in both `try` and `catch`; keep `catch` block
 The main program is **restricted**:
 
 * Avoid early return
+* `=>` is not allowed inside a `try` or `finally` block in the main program
+* `goto` out of a `try` or `catch` block runs that statement's `finally` first
 * Prefer:
 
   * straight‑line logic + final `=> result;`

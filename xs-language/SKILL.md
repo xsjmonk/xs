@@ -20,10 +20,6 @@ This file is the single canonical XS skill for this repository. Add every new
 XS rule or piece of guidance here so it remains available to all agents.
 Do not copy this skill into agent-specific folders or other project folders.
 
-**Monorepo mirror:** keep **Long text `<<< >>>`** and **RunPowershellFromMemory contract**
-in sync with `../xs-language/SKILL.md` (xs-agent repo root). Extended API tables
-live in the root skill; both files must carry the same required contract text.
-
 ## Local authoritative sources
 
 | Source | Use |
@@ -41,7 +37,7 @@ below. Search the local scripts for a working example before inventing syntax.
 ## Core language contract
 
 - XS has CLR/.NET interop, but its syntax is not C#.
-- A program may contain imports, `func`/`void` definitions, top-level flow,
+- A program may contain imports (including template imports, see **Template imports**), `func`/`void` definitions, top-level flow,
   and a final `return`/`=>`/`ret`.
 - **`func` and `void` are not the Parser main part.** Helper bodies support
   early exit and **multiple** exits: `return;` in **`void`**, `=> expr;` /
@@ -62,6 +58,7 @@ below. Search the local scripts for a working example before inventing syntax.
   `continue`, and `break` are not allowed in `catch`. Declarations are not
   allowed in `catch` or `do`. Prefer a success flag and decide after the
   `try/catch` when the control flow after an error matters.
+- `try { } finally { }` and `try { } catch { } finally { }` are supported; see **try / catch / finally**.
 - Statements are separated by semicolons; newlines do not provide separation.
 - Opening braces stay on the same line as the declaration or control statement.
 - Variables are region-scoped (top-level, `func`, `void`, `Site`), not
@@ -81,9 +78,37 @@ below. Search the local scripts for a working example before inventing syntax.
 **Do not** copy Parser-main `goto exit` into **`func`/`void`** when **`return`/`=>`**
 is enough.
 
+### try / catch / finally
+
+- Forms: `try { } finally { }` and `try { } catch { <one-or-more statements> } finally { }`.
+  `catch` must come before `finally`; a `try` needs a `catch`, a `finally`, or both.
+  `finally { }` may be empty.
+- `finally` runs once each time the `try` statement is left: after normal completion,
+  after a caught exception, when an uncaught exception passes outward, on `return` / `=>`
+  (the returned expression is evaluated first), and on `goto` out of the statement.
+- Not allowed inside `finally` (compile-time error): `return`, `=>`, `goto`, labels,
+  a nested `try` / `catch` / `finally`, and a `break` / `continue` that would leave the
+  `finally` body. A loop inside the `finally` body can use `break` and `continue`.
+- A `goto` written directly inside a `try` block is a syntax error; put it inside an `if` block.
+- Declarations are allowed inside `finally`; a variable declared there is visible after the statement.
+
+```xs
+StringBuilder sb;
+try {
+	_ sb.Append("T");
+	_ clr.System.Int32.Parse("x");
+} catch {
+	_ sb.Append("C");
+} finally {
+	_ sb.Append("F");
+}
+// sb.ToString() is "TCF"
+=> sb.ToString();
+```
+
 ## Keywords and expressions
 
-- `url`, `now`, and `config` are reserved keywords. Never use them as an
+- `url`, `now`, `config`, and `finally` are reserved keywords. Never use them as an
   identifier (variable, parameter, property, or alias). Use `uri`, `pageUrl`,
   `picUrl`, or `targetUrl` instead of `url`; use `shrinkConfig`, `appConfig`,
   `settings`, or `cfgData` instead of `config`. The built-in crawler expression
@@ -253,6 +278,28 @@ members always use the `clr.` path. Follow working scripts when evidence differs
 When a CLR object implements disposal, call `Dispose()` immediately after its
 final use. XS has no `using` statement.
 
+### Template imports (`import <file>.xst`)
+
+A script can include shared functions and globals from a template file with a directive in the script header:
+
+```xs
+import Ex.Console as Console;
+import templates\common.xst
+=> greet("world");
+```
+
+Rules agents must follow:
+
+- Syntax is `import <path>.xst [;]`. Write the path **without braces**: `import {common.xst}` is an error.
+- Place the directive in the header, after the CLR imports and before the first main statement. A directive after the main part has started is an error. Text inside comments and strings is ignored.
+- The path must end in `.xst` (case-insensitive). Bare names, subfolders, `../` paths, and full paths are accepted. Relative paths resolve against the script's folder.
+- A template may contain only `func`/`void` definitions, CLR `import X as Y;` lines, and `@name = ...;` globals (each ends with `;`). It may not contain another `import`, top-level statements, `=>`, or `return`.
+- Template `@` globals are set before the script's main statements. A script global can read a template global. A template global cannot read a global the script defines.
+- These are compile errors: the same function name and parameter count in the script or in two templates; the same `@name` global in two templates; the same CLR alias bound to two different types. An identical CLR import line in both places is accepted.
+- Importing the same template more than once includes it once.
+- Site-mode crawler files (`Site { }`) do not accept template imports. Keep their helpers in the file.
+- Errors name the template file and line where possible.
+
 ## Script structure and safe patterns
 
 Keep scripts modular: imports, arguments/configuration, short main flow,
@@ -324,9 +371,6 @@ string choice = options[selection];
 **Default / last-used:** `clr.Console.Prompt(title, options.Keys.ToArrayList(), defaultKey)`
 — `defaultKey` must match one choice string (usually a dictionary **key**). Or
 reorder keys manually (`BuildPromptChoices` in `MediaConvert.xs`).
-
-Full Prompt API and extended tables: **`../xs-language/SKILL.md`** (xs-agent repo root).
-Required **Long text** and **RunPowershellFromMemory** sections are duplicated in both skills.
 
 Use the canonical patterns already present in `Scripts/*.xs` for:
 
@@ -569,6 +613,7 @@ compiler or claim that static inspection proves runtime correctness.
   parameter`. Use a file-scope `@settings = new { ... };` global (Parser mode)
   and read it as `@settings.field` in both main flow and helpers, or pass the
   value as a parameter.
+- **Template import braces:** `import {common.xst}` is an error. Write `import common.xst`. A template directive placed after the first main statement is also an error.
 - `&` is concatenation; `+` is numeric addition.
 - `Replace` is regex; `ReplStr` is plain text.
 - `elseif` is required.
@@ -577,6 +622,7 @@ compiler or claim that static inspection proves runtime correctness.
   avoid unnecessary **`goto exit`** in helpers.
 - `catch {}` is invalid.
 - `catch` cannot contain `goto`, `continue`, or `break`; `return` / `=>` are allowed in func/void.
+- `finally` cannot contain `return`, `=>`, `goto`, labels, or a nested `try`; `catch` must come before `finally`.
 - `var x = null` is invalid; initialize `var` with `new clr...`, a cast, or
   another concrete value, and do not reassign a different type later.
 - `[ident]` is dictionary access, not a one-element list.
@@ -604,7 +650,7 @@ compiler or claim that static inspection proves runtime correctness.
 - Site mode: `@` globals — Site columns/`config` only; invisible in `func`/`void`; pass parameters.
 - Site mode: no file-level `var`/`@` before `Site { }`; put `@cfg` and caches in `config init` / `config Addr`.
 - Site mode: many configs — one `@cfg = new { ... }` object; pass fields to helpers.
-- `url`, `now`, and `config` are reserved (never use `url` as an identifier;
+- `url`, `now`, `config`, and `finally` are reserved (never use `url` as an identifier;
   **`invalid VarDesc`** if you do).
 - C# syntax, CLR assumptions, and unverified extension APIs are not evidence.
 
