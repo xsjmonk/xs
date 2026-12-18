@@ -1,0 +1,329 @@
+// Shared helpers for the etaoyo scripts.
+// Use from a script header (after the script's own CLR imports, before @ globals):
+//     import tools.xst
+// Calls use full clr names, so the caller does not need these imports.
+// .NET types are called by full clr name (for example clr.System.IO.File, clr.Ex.Console.Table).
+// Top-level items only: func/void blocks and @name globals. Keep names unique within a script.
+
+// Imports for the most used .NET types. Code below still calls full clr names.
+import Ex.Console as Console;
+import Microsoft.Data.SqlClient.SqlConnection as SqlConnection
+import Microsoft.Data.SqlClient.SqlCommand as SqlCommand
+
+// Print colored text. Brackets in content are stripped so they cannot break markup.
+void mark(color, content) {
+	clr.Ex.Console.Markup("[#" & color & "]"
+		& content.ToString().Replace("[", "").Replace("]", "").Replace("[/]", "")
+		& "[/]\r\n"
+	);
+}
+
+// Integer percent of done/total, clamped to 0..100.
+func Percent(done, total) {
+	long d = clr.System.Convert.ToInt64(done);
+	long t = clr.System.Convert.ToInt64(total);
+	long p = 0;
+
+	if(t <= 0) { => 100; }
+	if(d <= 0) { => 0; }
+	if(d >= t) { => 100; }
+
+	p = (d * 100) / t;
+	if(p < 0) { p = 0; }
+	if(p > 100) { p = 100; }
+
+	=> clr.System.Convert.ToInt32(p);
+}
+
+// Parse an optional integer text; returns 0 when empty or not an integer.
+func Number(value) {
+	long n = 0;
+	string text = value == null ? "" : value.ToString().Trim();
+	if(text != "" && IsMatch(text, "^-?[0-9]+$")) {
+		n = clr.System.Int64.Parse(text);
+	}
+	=> n;
+}
+
+// Trimmed text of a value; empty string for null.
+func TextOf(value) {
+	=> value == null ? "" : value.ToString().Trim();
+}
+
+// Parse an integer; returns fallback when the text is not a valid integer.
+func ToInt(v, fallback) {
+	int i = fallback;
+	try { i = clr.System.Int32.Parse(v.ToString()); } catch { i = fallback; }
+	=> i;
+}
+
+// Strip the CLIXML header that Windows PowerShell adds to stdout.
+func NormalizePowershellStdout(outputText) {
+	string s = outputText == null ? "" : outputText.ToString().Trim();
+	if(s.IsEmpty()) {
+		=> "";
+	}
+	if(s.StartsWith("#< CLIXML")) {
+		int lastNl = s.LastIndexOf("\n");
+		if(lastNl >= 0) {
+			s = s.Substring(lastNl + 1).Trim();
+		}
+	}
+	=> s;
+}
+
+// Run an embedded PowerShell script and return its normalized stdout only.
+// The caller parses the result (for example "ok|..." or "error|...") and shows any text with mark().
+// Nothing is printed here; stderr is read and dropped.
+func RunPowershellFromMemory(command) {
+	var p = new clr.System.Diagnostics.Process();
+	p.StartInfo.WindowStyle = clr.System.Diagnostics.ProcessWindowStyle.Minimized;
+	p.StartInfo.CreateNoWindow = true;
+	p.StartInfo.UseShellExecute = false;
+	p.StartInfo.RedirectStandardOutput = true;
+	p.StartInfo.RedirectStandardError = true;
+	p.StartInfo.FileName = "powershell.exe";
+	p.StartInfo.Arguments = "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
+		& clr.System.Convert.ToBase64String(
+			clr.System.Text.Encoding.Unicode.GetBytes(
+				"& { $ProgressPreference = 'SilentlyContinue'; $WarningPreference = 'SilentlyContinue'; "
+					& command.ToString()
+					& " }"
+			)
+		);
+
+	p.Start();
+	string stdoutx = NormalizePowershellStdout(p.StandardOutput.ReadToEnd());
+	string stderrx = p.StandardError.ReadToEnd();
+	p.WaitForExit();
+	p.Dispose();
+
+	=> stdoutx;
+}
+
+// Table display: draws an ArrayList of DTO objects. Columns come from the first item's properties.
+/* -------Reusable dto to a Table display -------
+	data: an ArrayList
+-------------------------------------------------*/
+void toTable(data) {
+	var propNames = data[0]
+							.GetType().GetProperties(clr.System.Reflection.BindingFlags.Public | clr.System.Reflection.BindingFlags.Instance)
+							.Arr().select("it.Name");
+
+	// Draw header
+	var table = clr.Ex.Console.Table(propNames, "LeftAligned");
+	table.ShowRowSeparators = true;
+	var column = table.Columns.Arr()[1];
+	column.NoWrap = true;
+	
+	// Draw rows
+	var dtos = (clr.System.Collections.ArrayList)data;
+	var values = [];
+	for(int i = 0; i < dtos.Count; i++) {
+		values = GetDtoValueAsArrayList(dtos[i]);
+		table = clr.Ex.Console.AddRow(table, values);
+	}
+	table.Border = clr.Spectre.Console.TableBorder.Square;
+	clr.Spectre.Console.AnsiConsole.Write(table);
+}
+
+// Functionality: { Count:10, Ip:"192.168" } => [10, "192.168"]
+func GetDtoValueAsArrayList(dto) {
+	// Assume - dto: new { Count:10, Ip:"192.168" }
+	// propNames - [ "Count", "Ip" ]
+	var propNames = dto.GetType().GetProperties(clr.System.Reflection.BindingFlags.Public | clr.System.Reflection.BindingFlags.Instance)
+							.Arr().select("it.Name");
+	var values = [];
+	for(int i = 0; i < propNames.Count; i++) {
+		values.Add(dto -> propNames[i]); // Get values of the current dto object
+	}
+	return values;
+}
+/* -------End of Reusable dto to a Table display -------*/
+
+// Dlinq helpers: thin wrappers over clr.Dlinq.Linq.
+// Keep one overload per name. Two funcs with the same name (different arity) make the engine's method lookup fail at run time.
+func orderby(arr) { => clr.Dlinq.Linq.OrderBy(arr, "it.Count descending"); }
+func take(arr, count) { => clr.Dlinq.Linq.Take(arr, clr.System.Int32.Parse(count.ToString() )); }
+func where(arr, p) { => clr.Dlinq.Linq.Where(arr, p.ToString() ) ; }
+func select(arr, prop) { => clr.Dlinq.Linq.Select(arr, prop.ToString()); }
+func first(arr, p) { => clr.Dlinq.Linq.FirstOrDefault(arr, p.ToString()); }
+func any(arr, p) { => clr.Dlinq.Linq.Any(arr, p) ; }
+
+// SQL literal for a value: NULL when empty or blank; otherwise quoted, ' doubled, trimmed.
+func SqlValue(value) {
+	string s = value == null ? "" : value.ToString().Trim();
+	string result = "NULL";
+	if(s != "") {
+		result = "'" & s.Replace("'", "''") & "'";
+	}
+	=> result;
+}
+
+// SQL literal for a "yyyy-MM-dd HH:mm:ss" text: that day at 00:00:00; NULL when empty.
+func SqlDayStart(field) {
+	string result = "NULL";
+	if(field != null && field.ToString() != "") {
+		string datetime = clr.System.DateTime.ParseExact(field.ToString(), "yyyy-MM-dd HH:mm:ss", null)
+			.ToString("yyyy-MM-dd 00:00:00");
+		result = "'" & datetime & "'";
+	}
+	=> result;
+}
+
+// Run a statement that returns no rows. The connection is passed in (no script globals).
+void RunSql(con, sql) {
+	var com = new clr.Microsoft.Data.SqlClient.SqlCommand(sql, (clr.Microsoft.Data.SqlClient.SqlConnection)con);
+	var reader = clr.Ex.Sql.ExecuteReader(com);
+	reader.Close();
+}
+
+// Named column of the first row as text; "" when the query returns no row.
+func QuerySingleRow(con, sql, column) {
+	var com = new clr.Microsoft.Data.SqlClient.SqlCommand(sql, (clr.Microsoft.Data.SqlClient.SqlConnection)con);
+	var reader = clr.Ex.Sql.ExecuteReader(com);
+	string result = "";
+	if(reader.read()) { result = reader[column.ToString()]; }
+	reader.Close();
+	=> result;
+}
+
+// Rows per second since startTime. The elapsed time is at least 1 ms.
+func RowsPerSecond(count, startTime) {
+	double seconds = clr.System.DateTime.Now.Subtract((clr.System.DateTime)startTime).TotalSeconds;
+	if(seconds <= 0.001) { seconds = 0.001; }
+	=> (double)count / seconds;
+}
+
+// Full path of a per-user config file: %USERPROFILE%\xs_config\<fileName>. Creates the folder when missing.
+func GetUserConfigPath(fileName) {
+	string profileDir = clr.System.Environment.GetFolderPath(clr.System.Environment.SpecialFolder.UserProfile);
+	string configDir = clr.System.IO.Path.Combine(profileDir, "xs_config");
+	if(!clr.System.IO.Directory.Exists(configDir)) {
+		clr.System.IO.Directory.CreateDirectory(configDir);
+	}
+	=> clr.System.IO.Path.Combine(configDir, fileName.ToString());
+}
+
+// Config read from the user config file, deserialized into templateObj's shape.
+// Returns null when the file is missing or cannot be read.
+func LoadUserConfig(fileName, templateObj) {
+	string filePath = GetUserConfigPath(fileName);
+	object loaded = null;
+	if(!clr.System.IO.File.Exists(filePath)) { => loaded; }
+	try {
+		loaded = clr.Ex.Json.Deserialize(clr.System.IO.File.ReadAllText(filePath), templateObj);
+	} catch {
+		loaded = null;
+	}
+	=> loaded;
+}
+
+// Write obj as JSON to the user config file. A failed write is reported, not fatal.
+void SaveUserConfig(fileName, obj) {
+	try {
+		clr.System.IO.File.WriteAllText(GetUserConfigPath(fileName), clr.Ex.Json.Serialize(obj));
+	} catch {
+		mark("C21515", "Could not save user config: " & fileName);
+	}
+}
+
+// Shape of server.json. Property names are the JSON property names: Deserialize maps JSON to this object by name.
+func ServerConfigTpl() {
+	=> new {
+		server: "",
+		port: 0,
+		instance: "",
+		database: "",
+		user: "",
+		password: "",
+		trustServerCertificate: true,
+		pooling: true,
+		maxPoolSize: 20,
+		minPoolSize: 2,
+		connectTimeout: 120
+	};
+}
+
+// Full path of a file in folderIn (pass url.ToString() from the script for its own folder).
+func GetScriptLocalPath(folderIn, fileNameIn) {
+	=> clr.System.IO.Path.Combine(folderIn.ToString(), fileNameIn.ToString());
+}
+
+// Read a server config file from folderIn into the ServerConfigTpl shape. Returns null when missing or unreadable.
+func LoadServerConfig(folderIn, fileName) {
+	string filePath = GetScriptLocalPath(folderIn, fileName);
+	object loaded = null;
+	if(!clr.System.IO.File.Exists(filePath)) { => loaded; }
+	try {
+		loaded = clr.Ex.Json.Deserialize(clr.System.IO.File.ReadAllText(filePath), ServerConfigTpl());
+	} catch {
+		loaded = null;
+	}
+	=> loaded;
+}
+
+// Write a server config object as JSON to folderIn.
+void SaveServerConfig(folderIn, fileName, obj) {
+	clr.System.IO.File.WriteAllText(GetScriptLocalPath(folderIn, fileName), clr.Ex.Json.Serialize(obj));
+}
+
+// Build a SQL connection string from a server config object (see ServerConfigTpl).
+// Port, instance, database, and user are optional; an empty user means no uid/Password.
+func BuildConnectionString(serverCfg) {
+	string dataSource = TextOf(serverCfg.server);
+	string port = TextOf(serverCfg.port);
+	string instance = TextOf(serverCfg.instance);
+	string database = TextOf(serverCfg.database);
+	string user = TextOf(serverCfg.user);
+
+	if(port != "" && port != "0") { dataSource = dataSource & "," & port; }
+	if(instance != "") { dataSource = dataSource & "\\" & instance; }
+
+	string cs = "server=" & dataSource & ";";
+	cs = cs & "TrustServerCertificate=" & TextOf(serverCfg.trustServerCertificate) & ";";
+	if(database != "") { cs = cs & "Database=" & database & ";"; }
+	if(user != "") { cs = cs & "uid=" & user & ";Password=" & TextOf(serverCfg.password) & ";"; }
+	cs = cs & "pooling=" & TextOf(serverCfg.pooling) & ";";
+	cs = cs & "max pool size=" & TextOf(serverCfg.maxPoolSize) & ";";
+	cs = cs & "min pool size=" & TextOf(serverCfg.minPoolSize) & ";";
+	cs = cs & "Connect Timeout=" & TextOf(serverCfg.connectTimeout) & ";";
+	=> cs;
+}
+
+
+void print_json(obj) {
+	string json = "", safe = "", sIn = "", trimmed = "";
+	bool isStr = false, isJsonLike = false;
+
+	if (obj == null) {
+		clr.Spectre.Console.AnsiConsole.MarkupLine("[grey italic](null)[/]");
+		goto exit;
+	}
+
+	try { sIn = (string)obj; isStr = true; } catch { isStr = false; }
+	if (isStr) {
+		trimmed = sIn.Trim();
+		if (trimmed.StartsWith("{") || trimmed.StartsWith("[")) { isJsonLike = true; }
+	}
+
+	if (isStr && isJsonLike) { json = sIn; }
+	else {
+		try { json = clr.Newtonsoft.Json.JsonConvert.SerializeObject(obj); }
+		catch { json = "(unserializable object)"; }
+	}
+
+	safe = json.Replace("[", "[[").Replace("]", "]]");
+
+	safe = clr.System.Text.RegularExpressions.Regex.Replace(safe, "(?<=\\s*)\"([^\"]+)\"(?=\\s*:)", "[cyan]\"$1\"[/]");
+	safe = clr.System.Text.RegularExpressions.Regex.Replace(safe, ":\\s*\"([^\"]*)\"", ": [green]\"$1\"[/]");
+	safe = clr.System.Text.RegularExpressions.Regex.Replace(safe, ":\\s*(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)", ": [yellow]$1[/]");
+	safe = clr.System.Text.RegularExpressions.Regex.Replace(safe, "(?i):\\s*(true|false)", ": [blue]$1[/]");
+	safe = clr.System.Text.RegularExpressions.Regex.Replace(safe, "(?i):\\s*(null)", ": [red]$1[/]");
+
+	clr.Spectre.Console.AnsiConsole.MarkupLine(safe);
+
+	exit:
+	json = null;
+}
+
