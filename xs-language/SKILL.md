@@ -91,6 +91,9 @@ is enough.
   `finally` body. A loop inside the `finally` body can use `break` and `continue`.
 - A `goto` written directly inside a `try` block is a syntax error; put it inside an `if` block.
 - Declarations are allowed inside `finally`; a variable declared there is visible after the statement.
+- In `func`/`void`, a `return` / `=>` inside `try` does not satisfy the every-path rule. Add a final
+  `=> expr;` after the `try` statement, or the compiler reports `func may exit without returning a value`.
+  Verified with `clr`: a `=>` inside `try` returns its value, and `finally` runs before the function returns.
 
 ```xs
 StringBuilder sb;
@@ -669,6 +672,7 @@ When sources disagree, use this order:
 | Topic | readme.md / other source | Resolution |
 | --- | --- | --- |
 | `return` in `catch` | readme.md §8 allows it; §15/§16.5 say never | Allowed in func/void; no `goto` in catch |
+| `finally` | readme.md §7 and §13 | Supported (`try { } finally { }`, `try { } catch { } finally { }`); see the **try / catch / finally** section |
 | `else if` | readme.md says unsupported; `Interpreter.ATG` `IfTail` defines `elseif` only | Use `elseif`; legacy `else if` in crawler scripts must not be copied |
 | Anonymous objects | readme.md says immutable | Editable, but each property keeps its type and nested sub-shapes must match exactly (confirmed by the user) |
 | `var x = null` | readme.md forbids | Forbidden; the scripts' many occurrences are legacy |
