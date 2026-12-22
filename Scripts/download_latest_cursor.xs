@@ -18,7 +18,7 @@ if(!EnsureDownloadDriveReady()) {
 	ok = false;
 }
 else {
-	int exitCode = RunPowershellExitCode(BuildDownloadLatestCursorPowershell());
+	int exitCode = RunPowershellStreamed(BuildDownloadLatestCursorPowershell());
 	if(exitCode == 2) {
 		mark("B8A12F", "Installer already exists; download skipped.");
 	}
@@ -120,7 +120,8 @@ func EscapePsSingleQuoted(valueIn) {
 func GetDownloadLatestCursorPsTemplate() {
 	=> <<<
 & {
-	$ErrorActionPreference = 'Stop';
+	$ErrorActionPreference = 'Continue';
+	$ProgressPreference = 'SilentlyContinue';
 	$downloadRoot = '@@DOWNLOAD_ROOT@@';
 	$apiUrl = '@@API_URL@@';
 	$platformLabel = '@@PLATFORM_LABEL@@';
@@ -143,36 +144,105 @@ func GetDownloadLatestCursorPsTemplate() {
 	};
 	$aria2 = Get-Aria2Path;
 	if (-not $aria2) {
-		Write-Host 'aria2c not found on PATH or in common install locations.';
-		Write-Host 'Install aria2 (e.g. winget install aria2) and ensure aria2c.exe is on PATH.';
+		Write-Output 'aria2c not found on PATH or in common install locations.';
+		Write-Output 'Install aria2 (e.g. winget install aria2) and ensure aria2c.exe is on PATH.';
 		exit 1;
 	};
-	Write-Host ('Using aria2: ' + $aria2);
-	Write-Host ('Resolving latest Cursor ' + $platformLabel + ' from: ' + $apiUrl);
+	Write-Output ('Using aria2: ' + $aria2);
+	Write-Output ('Resolving latest Cursor ' + $platformLabel + ' from: ' + $apiUrl);
 	$meta = Invoke-RestMethod -Uri $apiUrl -UseBasicParsing;
 	if (-not $meta.downloadUrl) {
-		Write-Host 'API response did not include downloadUrl.';
+		Write-Output 'API response did not include downloadUrl.';
 		exit 1;
 	};
 	$downloadUrl = [string]$meta.downloadUrl;
 	$version = [string]$meta.version;
 	$fileName = [IO.Path]::GetFileName(([Uri]$downloadUrl).LocalPath);
 	if ([string]::IsNullOrWhiteSpace($fileName)) { $fileName = $defaultExeName };
-	Write-Host ('Version: ' + $version);
-	Write-Host ('URL: ' + $downloadUrl);
+	Write-Output ('Version: ' + $version);
+	Write-Output ('URL: ' + $downloadUrl);
 	$dest = Join-Path $downloadRoot $fileName;
-	Write-Host ('Destination: ' + $dest);
+	Write-Output ('Destination: ' + $dest);
 	if (Test-Path -LiteralPath $dest) {
-		Write-Host '';
-		Write-Host ('Installer already exists (no download): ' + $dest);
+		Write-Output '';
+		Write-Output ('Installer already exists (no download): ' + $dest);
 		exit 2;
 	};
-	Write-Host '';
-	& $aria2 -d $downloadRoot -o $fileName -x $maxConn -s $split -k $minSplit --console-log-level=notice --summary-interval=1 $downloadUrl;
-	$exitCode = $LASTEXITCODE;
-	if ($exitCode -ne 0) { Write-Host ('aria2 exited with code ' + $exitCode); exit $exitCode };
-	Write-Host '';
-	Write-Host ('Saved: ' + $dest);
+	Write-Output '';
+
+	# Size of the file, for the progress lines. 0 when the server does not send Content-Length.
+	$total = [int64]0;
+	try {
+		$head = Invoke-WebRequest -Uri $downloadUrl -Method Head -UseBasicParsing;
+		$total = [int64]([string]$head.Headers['Content-Length']);
+	} catch { $total = [int64]0 };
+
+	# aria2 writes to log files, not to the console. Its progress redraw and color codes never reach the console.
+	# This script reads the logs every second and writes plain lines (ANSI codes and carriage returns removed).
+	$logOut = Join-Path $env:TEMP 'download_latest_cursor_aria2_out.log';
+	$logErr = Join-Path $env:TEMP 'download_latest_cursor_aria2_err.log';
+	Remove-Item -LiteralPath $logOut, $logErr -ErrorAction SilentlyContinue;
+	# Started through cmd.exe, which writes aria2's output to the log files and returns aria2's exit code.
+	# (Start-Process did not return an exit code in this setup.)
+	$cmdLine = '""' + $aria2 + '" -d ' + $downloadRoot + ' -o ' + $fileName + ' -x ' + [string]$maxConn + ' -s ' + [string]$split + ' -k ' + $minSplit + ' --file-allocation=none --show-console-readout=false --summary-interval=0 --console-log-level=notice "' + $downloadUrl + '" > "' + $logOut + '" 2> "' + $logErr + '""';
+	$psi = New-Object System.Diagnostics.ProcessStartInfo;
+	$psi.FileName = 'cmd.exe';
+	$psi.Arguments = '/c ' + $cmdLine;
+	$psi.UseShellExecute = $false;
+	$psi.CreateNoWindow = $true;
+	$proc = [System.Diagnostics.Process]::Start($psi);
+
+	$esc = [char]27;
+	$state = @{ out = [int64]0; err = [int64]0; outRem = ''; errRem = '' };
+
+	function Emit-Clean($text) {
+		$clean = ([string]$text) -replace ($esc + '\[[0-9;]*[A-Za-z]'), '';
+		$clean = $clean -replace "`r", '';
+		$clean = $clean.Trim();
+		if ($clean -ne '') { Write-Output $clean };
+	};
+
+	function Emit-New($path, $key) {
+		if (-not (Test-Path -LiteralPath $path)) { return };
+		$fs = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite);
+		try {
+			[void]$fs.Seek($state[$key], [IO.SeekOrigin]::Begin);
+			$ms = New-Object IO.MemoryStream;
+			$fs.CopyTo($ms);
+			$state[$key] = $state[$key] + $ms.Length;
+		} finally { $fs.Close() };
+		$chunk = [string]$state[$key + 'Rem'] + [Text.Encoding]::UTF8.GetString($ms.ToArray());
+		$parts = @($chunk -split "`r`n|`n|`r");
+		$state[$key + 'Rem'] = $parts[$parts.Count - 1];
+		for ($i = 0; $i -lt $parts.Count - 1; $i++) { Emit-Clean $parts[$i] };
+	};
+
+	$lastStep = -1;
+	while (-not $proc.HasExited) {
+		Start-Sleep -Seconds 1;
+		Emit-New $logOut 'out';
+		Emit-New $logErr 'err';
+		if (($total -gt 0) -and (Test-Path -LiteralPath $dest)) {
+			$cur = (Get-Item -LiteralPath $dest).Length;
+			$pct = [math]::Floor(100 * $cur / $total);
+			$step = [math]::Floor($pct / 10);
+			if ($step -ne $lastStep) {
+				$lastStep = $step;
+				Write-Output ('Progress: ' + $pct + '% (' + [math]::Round($cur / 1MB, 1) + ' MB of ' + [math]::Round($total / 1MB, 1) + ' MB)');
+			};
+		};
+	};
+	$proc.WaitForExit();
+	Emit-New $logOut 'out';
+	Emit-New $logErr 'err';
+	Emit-Clean $state['outRem'];
+	Emit-Clean $state['errRem'];
+
+	$exitCode = $proc.ExitCode;
+	if ($null -eq $exitCode) { Write-Output 'aria2 exit code is unknown; treated as failed.'; exit 1 };
+	if ($exitCode -ne 0) { Write-Output ('aria2 exited with code ' + $exitCode); exit $exitCode };
+	Write-Output '';
+	Write-Output ('Saved: ' + $dest);
 }
 >>> ;
 }
@@ -198,20 +268,33 @@ func BuildDownloadLatestCursorPowershell() {
 	=> ps;
 }
 
-func RunPowershellExitCode(psIn) {
+// Runs the PowerShell script and prints its output line by line through mark(), so every line is written the same way.
+// Returns the exit code of the script.
+func RunPowershellStreamed(psIn) {
 	string ps = psIn.ToString();
-	int exitCode = 1;
+	var p = new clr.System.Diagnostics.Process();
+	p.StartInfo.FileName = "powershell.exe";
+	p.StartInfo.Arguments = "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
+		& clr.System.Convert.ToBase64String(clr.System.Text.Encoding.Unicode.GetBytes(ps));
+	p.StartInfo.UseShellExecute = false;
+	p.StartInfo.CreateNoWindow = true;
+	p.StartInfo.RedirectStandardOutput = true;
+	p.StartInfo.RedirectStandardError = true;
+	p.StartInfo.RedirectStandardInput = true;
 
-	if(!ps.IsEmpty()) {
-		try {
-			var runner = clr.Ex.Powershell.Run(ps, []);
-			exitCode = clr.System.Convert.ToInt32(runner.ExitCode);
-		}
-		catch {
-			exitCode = 1;
-		}
+	p.Start();
+	p.StandardInput.Close();
+	string line = p.StandardOutput.ReadLine();
+	while(line != null) {
+		mark("8A8A8A", line);
+		line = p.StandardOutput.ReadLine();
 	}
+	string errText = p.StandardError.ReadToEnd();
+	p.WaitForExit();
+	int exitCode = p.ExitCode;
+	p.Dispose();
 
+	if(!errText.IsEmpty()) { mark("F79898", errText); }
 	=> exitCode;
 }
 
