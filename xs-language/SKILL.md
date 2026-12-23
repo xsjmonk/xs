@@ -294,7 +294,8 @@ import templates\common.xst
 Rules agents must follow:
 
 - Syntax is `import <path>.xst [;]`. Write the path **without braces**: `import {common.xst}` is an error.
-- Place the directive in the header, after the CLR imports and before the first main statement. A directive after the main part has started is an error. Text inside comments and strings is ignored.
+- Place the directive in the header: anywhere before the first main statement, before or between CLR imports and funcs. A directive after the main part has started is an error. Text inside comments and strings is ignored.
+- Put each template import on its own line. A second import on the same line is an error, whether it is another template import or a CLR import.
 - The path must end in `.xst` (case-insensitive). Bare names, subfolders, `../` paths, and full paths are accepted. Relative paths resolve against the script's folder.
 - A template may contain only `func`/`void` definitions, CLR `import X as Y;` lines, and `@name = ...;` globals (each ends with `;`). It may not contain another `import`, top-level statements, `=>`, or `return`.
 - Template `@` globals are set before the script's main statements. A script global can read a template global. A template global cannot read a global the script defines.
@@ -616,7 +617,7 @@ compiler or claim that static inspection proves runtime correctness.
   parameter`. Use a file-scope `@settings = new { ... };` global (Parser mode)
   and read it as `@settings.field` in both main flow and helpers, or pass the
   value as a parameter.
-- **Template import braces:** `import {common.xst}` is an error. Write `import common.xst`. A template directive placed after the first main statement is also an error.
+- **Template import braces:** `import {common.xst}` is an error. Write `import common.xst`. A template directive placed after the first main statement is also an error. Put each template import on its own line.
 - `&` is concatenation; `+` is numeric addition.
 - `Replace` is regex; `ReplStr` is plain text.
 - `elseif` is required.
