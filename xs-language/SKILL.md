@@ -78,6 +78,66 @@ below. Search the local scripts for a working example before inventing syntax.
 **Do not** copy Parser-main `goto exit` into **`func`/`void`** when **`return`/`=>`**
 is enough.
 
+### Main program return value (console hold)
+
+The top-level main program of an Interpreter-mode script ends with one final
+`=>`. The value it returns decides what the console does after the run:
+
+| Main returns | Console after the run |
+| --- | --- |
+| `null` | Prints `NULL`, then waits for a key press, so the window stays open |
+| any other value | Prints the value and exits |
+
+Observed with `clr`: `=> "ok";` prints `ok` and exits; `=> null;` prints `NULL`
+and waits for a key press.
+
+**Convention for reporting the outcome of a run**
+
+- If the task does not ask for a specific return value, track the run in the
+  main program. Return `"ok"` when no step failed. When a step failed, return
+  `null`, so the message printed by that step stays on screen.
+- If the task asks for a specific value, return that value when every step
+  succeeds. When a step fails, still return `null`.
+- Keep the result in a variable declared as `object`. A `string` variable that
+  holds `null` is returned as an empty string: it prints an empty line, not
+  `NULL`, and does not hold the console.
+- Main has no early exit. Record each step result in a `bool` variable, set the
+  result variable on failure, then end with one `=> result;`.
+- A `catch` has no exception variable. A helper that can fail catches its own
+  error, prints the message with `mark(...)`, and returns `false`. Main checks
+  the returned flag.
+- A runtime error or a build error that is not caught inside the script is
+  printed and the program exits without waiting. Catch the errors you expect
+  inside helpers, so the main program can return `null`.
+- Site-mode output columns and `config` blocks do not use this rule.
+
+```xs
+import Ex.Console as Console;
+
+void mark(color, content) {
+	clr.Ex.Console.Markup("[#" & color & "]" & content.ToString() & "[/]");
+}
+
+object result = "ok";      // "ok" when every step succeeds
+bool stepOk = true;
+
+stepOk = ParseOne("12");
+if(stepOk == false) { result = null; }
+
+=> result;
+
+func ParseOne(text) {
+	try {
+		_ clr.System.Int32.Parse(text);
+		=> true;
+	} catch {
+		mark("FF005F", "Cannot read a number from: " & text);
+		=> false;
+	}
+	=> false;
+}
+```
+
 ### try / catch / finally
 
 - Forms: `try { } finally { }` and `try { } catch { <one-or-more statements> } finally { }`.
@@ -624,6 +684,7 @@ compiler or claim that static inspection proves runtime correctness.
 - **Parser main** and **Site output/config blocks** cannot early-return — use
   `goto` + one final `=>`. **`func`/`void` can** use `return`/`=>` freely;
   avoid unnecessary **`goto exit`** in helpers.
+- **Main program result:** `null` holds the console; any other value exits. Declare the result variable as `object` (a `string` holding `null` is returned as an empty string). Uncaught runtime and build errors exit without waiting, so catch expected errors inside helpers.
 - `catch {}` is invalid.
 - `catch` cannot contain `goto`, `continue`, or `break`; `return` / `=>` are allowed in func/void.
 - `finally` cannot contain `return`, `=>`, `goto`, labels, or a nested `try`; `catch` must come before `finally`.
